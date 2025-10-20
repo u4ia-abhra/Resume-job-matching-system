@@ -1,6 +1,6 @@
-fastapi
-uvicorn
-psycopg2
-pdfplumber
-scikit-learn
-spacy
+flask
+sentence-transformers
+torch
+PyPDF2
+python-docx
+flask-cors
