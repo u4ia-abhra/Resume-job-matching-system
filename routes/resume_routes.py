@@ -1,30 +1,36 @@
+# routes/resume_routes.py
 from flask import Blueprint, request, jsonify
-from models.job_model import get_all_jobs
-from utils.match_engine import match_resume_to_jobs
-from utils.resume_parser import parse_resume
+from utils.pdf_parser import extract_text_from_pdf
+from db.database import SessionLocal
+from models.models import Resume
 import os
 
-resume_routes = Blueprint("resume_routes", __name__)
+resume_bp = Blueprint("resume_bp", __name__)
+UPLOAD_FOLDER = "uploads/resumes"
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
-@resume_routes.route("/upload", methods=["POST"])
+@resume_bp.route("/upload_resume", methods=["POST"])
 def upload_resume():
-    if "resume" not in request.files:
+    if "file" not in request.files:
         return jsonify({"error": "No file uploaded"}), 400
 
-    file = request.files["resume"]
-    if file.filename == "":
-        return jsonify({"error": "No selected file"}), 400
+    file = request.files["file"]
+    candidate_name = request.form.get("candidate_name")
+    email = request.form.get("email")
 
-    upload_path = os.path.join("uploads/resumes", file.filename)
-    file.save(upload_path)
+    if not candidate_name or not email:
+        return jsonify({"error": "Candidate name and email required"}), 400
 
-    try:
-        resume_text = parse_resume(upload_path)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+    file_path = os.path.join(UPLOAD_FOLDER, file.filename)
+    file.save(file_path)
 
-    jobs = get_all_jobs()
-    job_list = [{"title": job["title"], "description": job["description"]} for job in jobs]
-    results = match_resume_to_jobs(resume_text, job_list)
+    text = extract_text_from_pdf(file_path)
 
-    return jsonify(results[:10])  # top 10 matches
+    db = SessionLocal()
+    resume = Resume(candidate_name=candidate_name, email=email, resume_text=text)
+    db.add(resume)
+    db.commit()
+    db.refresh(resume)
+    db.close()
+
+    return jsonify({"message": "Resume uploaded successfully!", "resume_id": resume.resume_id})
