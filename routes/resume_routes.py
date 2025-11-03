@@ -1,30 +1,64 @@
 from flask import Blueprint, request, jsonify
-from models.job_model import get_all_jobs
-from utils.match_engine import match_resume_to_jobs
-from utils.resume_parser import parse_resume
+from utils.pdf_parser import extract_text_from_pdf, parse_resume_data  # include parser
+from db.database import SessionLocal
+from models.models import Resume
+from routes.match_routes import generate_matches
 import os
 
-resume_routes = Blueprint("resume_routes", __name__)
+resume_bp = Blueprint("resume_bp", __name__)
+UPLOAD_FOLDER = "uploads/resumes"
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
-@resume_routes.route("/upload", methods=["POST"])
+@resume_bp.route("/upload_resume", methods=["POST"])
 def upload_resume():
-    if "resume" not in request.files:
+    if "file" not in request.files:
         return jsonify({"error": "No file uploaded"}), 400
 
-    file = request.files["resume"]
-    if file.filename == "":
-        return jsonify({"error": "No selected file"}), 400
+    file = request.files["file"]
 
-    upload_path = os.path.join("uploads/resumes", file.filename)
-    file.save(upload_path)
+    # Save uploaded PDF
+    file_path = os.path.join(UPLOAD_FOLDER, file.filename)
+    file.save(file_path)
 
+    # --- Extract text and structured data from the PDF ---
+    text = extract_text_from_pdf(file_path)
+    parsed_data = parse_resume_data(file_path)
+
+    candidate_name = parsed_data.get("name", "Unknown Candidate")
+    email = parsed_data.get("email", "not_provided@example.com")
+    skills = parsed_data.get("skills", "")
+    education_level = parsed_data.get("education_level", "Unknown")
+    years_of_experience = parsed_data.get("years_of_experience", 0.0)
+
+    # --- Store in the database ---
+    db = SessionLocal()
+    resume = Resume(
+        candidate_name=candidate_name,
+        email=email,
+        resume_text=text,
+        skills=skills,
+        education_level=education_level,
+        years_of_experience=years_of_experience
+    )
+    db.add(resume)
+    db.commit()
+    db.refresh(resume)
+
+    # Optionally trigger matching automatically
     try:
-        resume_text = parse_resume(upload_path)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+        generate_matches()
+    except Exception as e:
+        print(f"⚠️ Error generating matches automatically: {e}")
 
-    jobs = get_all_jobs()
-    job_list = [{"title": job["title"], "description": job["description"]} for job in jobs]
-    results = match_resume_to_jobs(resume_text, job_list)
+    db.close()
 
-    return jsonify(results[:10])  # top 10 matches
+    # --- Response ---
+    return jsonify({
+        "message": "Resume uploaded successfully!",
+        "resume_id": resume.resume_id,
+        "candidate_name": candidate_name,
+        "email": email,
+        "skills": skills,
+        "education_level": education_level,
+        "years_of_experience": years_of_experience
+    })
